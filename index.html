@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>天気ウィジェット | 今日・明日・明後日</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --card: #f9f9fb;
+      --text: #1a1a1a;
+      --muted: #555;
+      --accent: #0078d7;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+      --chip: #f2f3f7;
+      --border: #e0e0e0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px; background: var(--bg);
+      color: var(--text); font-family: 'Noto Sans JP', sans-serif;
+    }
+    .app { max-width: 900px; margin: 0 auto; }
+    header {
+      display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px;
+    }
+    .title { font-size: 18px; font-weight: 700; letter-spacing: .2px; }
+    .search {
+      display: flex; gap: 8px; align-items: center; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; width: 100%; max-width: 520px;
+    }
+    .search input { flex: 1; background: transparent; border: none; outline: none; color: var(--text); font-size: 14px; }
+    .btn { cursor: pointer; border: 1px solid var(--border); background: var(--chip); color: var(--text); padding: 6px 12px; border-radius: 8px; font-weight: 600; }
+    .btn:disabled { opacity: .6; cursor: not-allowed; }
+    .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    @media (max-width: 820px){ .row { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    .card h3 { margin: 0 0 8px; font-size: 15px; letter-spacing: .2px; }
+    .periods { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .period { background: var(--chip); border: 1px solid var(--border); border-radius: 10px; padding: 10px; text-align: center; display: flex; flex-direction: column; justify-content: space-between; }
+    .icon { font-size: 32px; margin-bottom: 6px; }
+    .main { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    .chips { font-size: 13px; }
+    .chip b { font-weight: 600; }
+    .cityline { display:flex; gap:8px; align-items:center; margin: 6px 0 12px; color: var(--muted); font-size:13px; }
+    .notice { margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .danger { color: var(--bad); }
+    .ok { color: var(--good); }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header>
+      <div class="title">🌤️ 天気ウィジェット <span id="dateRange"></span></div>
+      <div class="search">
+        <input id="q" type="text" placeholder="場所を検索（例：京都市／Tokyo／35.68,139.76）" />
+        <button id="useHere" class="btn">現在地</button>
+        <button id="searchBtn" class="btn">検索</button>
+      </div>
+    </header>
+
+    <div class="cityline">
+      <span id="city">—</span>
+      <span id="coords"></span>
+    </div>
+
+    <div class="row" id="days"></div>
+
+    <div class="notice">データ: <a href="https://open-meteo.com/" target="_blank" style="color:var(--accent);text-decoration:none;">Open‑Meteo</a>（APIキー不要） / 今日・明日・明後日 / 午前 06:00–11:59・午後 12:00–17:59</div>
+  </div>
+
+  <script>
+    const $ = (s, r=document)=>r.querySelector(s);
+    const qInput=$('#q'),btnSearch=$('#searchBtn'),btnHere=$('#useHere'),cityEl=$('#city'),coordsEl=$('#coords'),dateRangeEl=$('#dateRange'),daysEl=$('#days');
+
+    const fmtDate=d=>d.toLocaleDateString('ja-JP',{month:'numeric',day:'numeric',weekday:'short'});
+    function windDirToText(deg){const dirs=['北','北北東','北東','東北東','東','東南東','南東','南南東','南','南南西','南西','西南西','西','西北西','北西','北北西'];return dirs[Math.round(deg/22.5)%16];}
+    function wcToEmoji(code){if([0].includes(code))return'☀️';if([1,2].includes(code))return'🌤️';if([3].includes(code))return'☁️';if([45,48].includes(code))return'🌫️';if([61,63,65,80,81,82].includes(code))return'🌧️';if([71,73,75,85,86].includes(code))return'🌨️';if([95,96,99].includes(code))return'⛈️';return'❓';}
+    function wcToText(code){const map={0:'快晴',1:'晴れ',2:'晴れ時々くもり',3:'くもり',45:'霧',48:'濃霧',61:'雨(弱)',63:'雨(中)',65:'雨(強)',80:'にわか雨(弱)',81:'にわか雨(中)',82:'にわか雨(強)',95:'雷雨'};return map[code]||'不明';}
+    const avg=a=>a.reduce((x,y)=>x+y,0)/a.length||0, max=a=>Math.max(...a), mode=a=>{const m={};a.forEach(v=>m[v]=(m[v]||0)+1);return Object.keys(m).reduce((x,y)=>m[x]>m[y]?x:y)};
+
+    async function geocode(query){const m=query.match(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);if(m)return{name:`(${m[1]},${m[2]})`,latitude:+m[1],longitude:+m[2]};const res=await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=ja`);const data=await res.json();if(!data.results)return alert('場所が見つかりません');const r=data.results[0];return{name:`${r.name}${r.admin1?'・'+r.admin1:''}${r.country?' / '+r.country:''}`,latitude:r.latitude,longitude:r.longitude};}
+    async function fetchForecast(lat,lon){const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,precipitation_probability,weathercode,windspeed_10m,winddirection_10m&timezone=auto`);return res.json();}
+    function splitPeriods(h){const t=h.time.map(x=>new Date(x)),today=new Date();today.setHours(0,0,0,0);const arr=[];for(let d=0;d<3;d++){const s=new Date(today.getTime()+d*86400000);const amS=new Date(s.getTime()+6*3600000),amE=new Date(s.getTime()+12*3600000),pmS=amE,pmE=new Date(s.getTime()+18*3600000);function slice(a,b){const idx=t.map((v,i)=>v>=a&&v<b?i:-1).filter(i=>i>=0);const temp=idx.map(i=>h.temperature_2m[i]),pop=idx.map(i=>h.precipitation_probability[i]),wc=idx.map(i=>h.weathercode[i]),spd=idx.map(i=>h.windspeed_10m[i]),dir=idx.map(i=>h.winddirection_10m[i]);return{tempAvg:Math.round(avg(temp)),popMax:Math.round(max(pop)),windAvg:Math.round(avg(spd)),windDir:Math.round(avg(dir)),wc:+mode(wc)};}arr.push({date:s,am:slice(amS,amE),pm:slice(pmS,pmE)});}return arr;}
+    function render(days){daysEl.innerHTML='';dateRangeEl.textContent=`（${fmtDate(days[0].date)}〜${fmtDate(days[2].date)}）`;const labels=['今日','明日','明後日'];days.forEach((d,i)=>{const c=document.createElement('div');c.className='card';c.innerHTML=`<h3>${labels[i]}（${fmtDate(d.date)}）</h3><div class='periods'>${renderPeriod('午前',d.am)}${renderPeriod('午後',d.pm)}</div>`;daysEl.appendChild(c);});}
+    function renderPeriod(label,p){const risk=p.popMax>=70?'danger':p.popMax>=40?'warn':'ok';return`<div class='period'><div class='icon'>${wcToEmoji(p.wc)}</div><div class='main'>${label}：${wcToText(p.wc)}</div><div class='sub'>体感: 約${p.tempAvg}℃ / 風 ${p.windAvg}m/s（${windDirToText(p.windDir)}）</div><div class='chips'>降水確率 <b class='${risk}'>${p.popMax}%</b></div></div>`;}
+
+    async function loadByQuery(q){const g=await geocode(q);cityEl.textContent=g.name;coordsEl.textContent=`緯度 ${g.latitude.toFixed(2)} / 経度 ${g.longitude.toFixed(2)}`;const d=await fetchForecast(g.latitude,g.longitude);render(splitPeriods(d.hourly));}
+
+    btnSearch.onclick=()=>{const v=qInput.value.trim();if(v)loadByQuery(v);};
+    btnHere.onclick=()=>navigator.geolocation.getCurrentPosition(async p=>{const{latitude,longitude}=p.coords;const d=await fetchForecast(latitude,longitude);cityEl.textContent='現在地';coordsEl.textContent=`緯度 ${latitude.toFixed(2)} / 経度 ${longitude.toFixed(2)}`;render(splitPeriods(d.hourly));});
+
+    loadByQuery('Tokyo');
+  </script>
+</body>
+</html>
